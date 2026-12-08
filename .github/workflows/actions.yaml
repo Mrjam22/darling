@@ -30,7 +30,7 @@ jobs:
     - name: Checkout submodules
       env:
         GIT_LFS_SKIP_SMUDGE: 1
-      run: git submodule update --init --recursive --depth 1 --jobs 8
+      run: git submodule update --init --recursive --jobs 8
 
     - name: Identify LFS-backed submodule revisions
       id: lfs
