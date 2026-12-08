@@ -24,6 +24,9 @@ jobs:
     # of every run came to ~200GB a month. Skip the smudge here and restore the
     # objects from the cache below, keyed on the two gitlinks, so the server is
     # only hit when one of those submodules actually moves.
+    - name: Point relative submodule URLs to upstream
+      run: |
+        git config --global url."https://github.com/darlinghq/".insteadOf "https://github.com{{ github.repository_owner }}/"
     - name: Checkout submodules
       env:
         GIT_LFS_SKIP_SMUDGE: 1
