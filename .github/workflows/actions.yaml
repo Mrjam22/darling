@@ -10,7 +10,6 @@ concurrency:
 
 jobs:
   build-deb:
-    if: ${{ !cancelled() && (needs.approval.result == 'success' || needs.approval.result == 'skipped') }}
     # The Architecture: all packages (the Mach-O part, with i386, x86_64 and
     # arm64 slices) and the amd64 darling-core-native.
     name: Build DEBs
