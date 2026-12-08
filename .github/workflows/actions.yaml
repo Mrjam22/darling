@@ -26,7 +26,7 @@ jobs:
     # only hit when one of those submodules actually moves.
     - name: Point relative submodule URLs to upstream
       run: |
-        git config --global url."https://github.com/darlinghq/".insteadOf "https://github.com{{ github.repository_owner }}/"
+        git config --global url."https://github.com/darlinghq/".insteadOf "https://github.com/Mrjam22/"
     - name: Checkout submodules
       env:
         GIT_LFS_SKIP_SMUDGE: 1
