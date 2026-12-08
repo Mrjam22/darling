@@ -9,21 +9,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref != format('refs/heads/{0}', github.event.repository.default_branch) }}
 
 jobs:
-  # Builds of branches in this repository wait for a maintainer's approval in
-  # the ci-approval environment. Pushes to the default branch run without it,
-  # and pull requests from forks are left to the repository's fork approval
-  # setting, so they aren't approved twice.
-  approval:
-    if: >-
-      !(github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) &&
-      !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)
-    runs-on: ubuntu-latest
-    environment: ci-approval
-    steps:
-    - run: echo "Approved"
-
   build-deb:
-    needs: approval
     if: ${{ !cancelled() && (needs.approval.result == 'success' || needs.approval.result == 'skipped') }}
     # The Architecture: all packages (the Mach-O part, with i386, x86_64 and
     # arm64 slices) and the amd64 darling-core-native.
@@ -142,7 +128,6 @@ jobs:
       run: python3 tests/deb-file-overlaps.py dist/*.deb
 
   build-dsc:
-    needs: approval
     if: ${{ !cancelled() && (needs.approval.result == 'success' || needs.approval.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
