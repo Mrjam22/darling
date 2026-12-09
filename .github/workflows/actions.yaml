@@ -39,6 +39,7 @@ jobs:
         env:
           GIT_CLONE_PROTECTION_ACTIVE: "false"
         run: |
+          git config --global url."https://github.com/darlinghq/".insteadOf "https://github.com/Mrjam22/"
           git submodule sync --recursive
           git submodule update --init --recursive --depth 1
 
