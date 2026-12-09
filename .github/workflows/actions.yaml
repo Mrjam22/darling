@@ -100,17 +100,6 @@ jobs:
             -DDARLING_PPC_TOOLCHAIN="$HOME/ppc-toolchain" \
             "-DDARLING_EMU_GUESTS=i386;ppc"
 
-      - name: Configure CMake (PPC + 68k Moira)
-        run: |
-          mkdir -p build && cd build
-          cmake .. -GNinja \
-            -DCMAKE_C_COMPILER=clang \
-            -DCMAKE_CXX_COMPILER=clang++ \
-            -DSWIFT_TOOLCHAIN=OFF \
-            -DDARLING_PPC=ON \
-            -DDARLING_PPC_TOOLCHAIN=/tmp/ppc-toolchain \
-            "-DDARLING_EMU_GUESTS=i386;ppc"
-
       - name: Build Darling
         run: |
           cd build
