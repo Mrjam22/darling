@@ -1,241 +1,91 @@
-name: Darling CI
+name: Build Darling (PPC & 68k Support)
 
-on: [push, pull_request]
-
-# Supersede in-flight runs for the same branch/PR, but never cancel a build of
-# the default branch -- those runs publish the daily packages.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != format('refs/heads/{0}', github.event.repository.default_branch) }}
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
 
 jobs:
-  build-deb:
-    # The Architecture: all packages (the Mach-O part, with i386, x86_64 and
-    # arm64 slices) and the amd64 darling-core-native.
-    name: Build DEBs
+  build:
     runs-on: ubuntu-latest
+
     steps:
-    - name: Checkout Darling
-      uses: actions/checkout@v4
+      - name: Free up disk space on runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h
 
-    # The only LFS-backed submodules are src/external/icu (an 8.4MB ICU data
-    # blob) and src/external/swift (35MB of prebuilt dylibs), both served from
-    # git-lfs.darlinghq.org, whose egress is metered. Smudging them on every job
-    # of every run came to ~200GB a month. Skip the smudge here and restore the
-    # objects from the cache below, keyed on the two gitlinks, so the server is
-    # only hit when one of those submodules actually moves.
-    - name: Point relative submodule URLs to upstream
-      run: |
-        git config --global url."https://github.com/darlinghq/".insteadOf "https://github.com/Mrjam22/"
-    - name: Checkout submodules
-      env:
-        GIT_LFS_SKIP_SMUDGE: 1
-      run: git submodule update --init --recursive --jobs 8
+      - name: Install build dependencies (Ubuntu 26.04)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake automake clang bison flex libfuse3-dev libudev-dev pkg-config \
+            libc6-dev-i386 gcc-multilib libcairo2-dev libgl1-mesa-dev curl \
+            libglu1-mesa-dev libtiff-dev libfreetype-dev git git-lfs libelf-dev \
+            libxml2-dev libegl1-mesa-dev libfontconfig-dev libbsd-dev \
+            libxrandr-dev libxcursor-dev libgif-dev libavutil-dev libpulse-dev \
+            libavformat-dev libavcodec-dev libswresample-dev libdbus-1-dev \
+            libxkbfile-dev libssl-dev libstdc++-14-dev libvulkan-dev llvm-dev \
+            ninja-build
 
-    - name: Identify LFS-backed submodule revisions
-      id: lfs
-      run: |
-        echo "icu=$(git rev-parse HEAD:src/external/icu)" >> "$GITHUB_OUTPUT"
-        echo "swift=$(git rev-parse HEAD:src/external/swift)" >> "$GITHUB_OUTPUT"
+      - name: Checkout Darling repository
+        env:
+          GIT_CLONE_PROTECTION_ACTIVE: "false"
+        uses: actions/checkout@v4
+        with:
+          lfs: true
 
-    - name: Restore LFS objects
-      uses: actions/cache@v4
-      with:
-        path: |
-          .git/modules/src/external/icu/lfs
-          .git/modules/src/external/swift/lfs
-        key: lfs-${{ steps.lfs.outputs.icu }}-${{ steps.lfs.outputs.swift }}
+      - name: Initialize and download all submodules (Chess, Moira, etc.)
+        env:
+          GIT_CLONE_PROTECTION_ACTIVE: "false"
+        run: |
+          git submodule sync --recursive
+          git submodule update --init --recursive --depth 1
 
-    - name: Materialise LFS files
-      run: |
-        git -C src/external/icu lfs pull
-        git -C src/external/swift lfs pull
+      - name: Patch missing sys/time.h in Chess submodule
+        run: |
+          FILE="src/external/Chess/Sources/MBCBoardMTLViewMouse.mm"
+          if [ ! -f "$FILE" ]; then
+            echo "Error: $FILE not found! Submodule checkout may have failed."
+            exit 1
+          fi
+          if ! grep -q "<sys/time.h>" "$FILE"; then
+            sed -i '1i #include <sys/time.h>' "$FILE"
+            echo "Successfully patched $FILE"
+          fi
 
-    - name: Install dependencies
-      run: |
-        sudo apt-get update && sudo apt-get install devscripts equivs debhelper ccache
-        sudo mk-build-deps -i -r -t "apt-get --no-install-recommends -y" debian/control
+      - name: Download PowerPC cross-toolchain
+        run: |
+          mkdir -p /tmp/ppc-toolchain
+          TOOLCHAIN_URL=$(curl -s https://darlinghq.org | grep -oE 'https://[^"]+powerpc-apple-darwin8[^"]+\.tar\.[a-z0-9]+' | head -n 1)
+          echo "Downloading toolchain from: $TOOLCHAIN_URL"
+          curl -L "$TOOLCHAIN_URL" -o /tmp/ppc-toolchain.tar.xz
+          tar -xf /tmp/ppc-toolchain.tar.xz -C /tmp/ppc-toolchain --strip-components=1
 
-    # see https://github.com/actions/virtual-environments/issues/2606#issuecomment-772683150
-    - name: Free up space
-      run: |
-        sudo rm -rf /usr/share/dotnet
+      - name: Configure CMake (PPC + 68k Moira)
+        run: |
+          mkdir -p build && cd build
+          cmake .. -GNinja \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DSWIFT_TOOLCHAIN=OFF \
+            -DDARLING_PPC=ON \
+            -DDARLING_PPC_TOOLCHAIN=/tmp/ppc-toolchain \
+            "-DDARLING_EMU_GUESTS=i386;ppc"
 
-    # debuild runs the build with a scrubbed environment, so configure ccache
-    # system-wide rather than relying on CCACHE_* reaching the compiler.
-    # The mtime sloppiness settings matter in CI: a fresh checkout gives every
-    # file a current timestamp, which would otherwise make ccache refuse to
-    # cache the results. max_size has to hold a whole build's objects: when the
-    # cache is smaller, ccache evicts entries while it writes new ones, and the
-    # later part of every build misses. This is only a cap: now that WebKit is
-    # built elsewhere the objects come to a couple of gigabytes, well under the
-    # 10GB the repository's Actions cache quota allows, so nothing prunes the
-    # previous entry -- GitHub evicts what has gone a week untouched by itself.
-    - name: Configure ccache
-      run: |
-        sudo tee /etc/ccache.conf > /dev/null <<EOF
-        cache_dir = ${HOME}/.ccache
-        max_size = 10G
-        compiler_check = content
-        sloppiness = time_macros,include_file_mtime,include_file_ctime
-        EOF
+      - name: Build Darling
+        run: |
+          cd build
+          ninja -j$(nproc)
 
-    - name: Restore ccache
-      uses: actions/cache/restore@v4
-      with:
-        path: ~/.ccache
-        key: ccache-deb-amd64-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
-        restore-keys: |
-          ccache-deb-amd64-${{ github.event.repository.default_branch }}-
+      - name: Stage installation artifact
+        run: |
+          cd build
+          DESTDIR="${{ github.workspace }}/darling-install" ninja install
 
-    # A GitHub-hosted job is killed at 6h, and the kill leaves no time to
-    # upload a 10G cache: the objects built in those 6h are lost and the next
-    # run starts cold all over again. Stop the build ourselves with time to
-    # spare instead, so every attempt banks what it compiled and a re-run picks
-    # up where this one left off.
-    - name: Build DEBs
-      timeout-minutes: 320
-      run: |
-        ccache --zero-stats
-        ./tools/debian/make-deb
-
-    - name: ccache statistics
-      if: always()
-      run: ccache --show-stats --verbose
-
-    # Only pushes to the default branch save a cache; every other run restores
-    # the default branch's. The repository's cache storage is limited, and a
-    # cache per branch and pull request would evict the one all builds share.
-    # Saved even when the build fails, so that a long build that dies near the
-    # end still leaves its object files behind for the next run.
-    - name: Save ccache
-      if: always() && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-      uses: actions/cache/save@v4
-      with:
-        path: ~/.ccache
-        key: ccache-deb-amd64-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
-
-    - name: Move DEBs
-      run: |
-        mkdir dist && mv ../*.deb dist
-
-    - name: Upload artifacts
-      uses: actions/upload-artifact@v4.1.0
-      with:
-        name: debs
-        path: dist/
-
-    # dpkg refuses to install a package over another one's files
-    - name: Check that no two DEBs ship the same file unless they conflict
-      run: python3 tests/deb-file-overlaps.py dist/*.deb
-
-  build-dsc:
-    if: ${{ !cancelled() && (needs.approval.result == 'success' || needs.approval.result == 'skipped') }}
-    runs-on: ubuntu-latest
-    steps:
-    - name: Checkout Darling
-      uses: actions/checkout@v4
-
-    # The only LFS-backed submodules are src/external/icu (an 8.4MB ICU data
-    # blob) and src/external/swift (35MB of prebuilt dylibs), both served from
-    # git-lfs.darlinghq.org, whose egress is metered. Smudging them on every job
-    # of every run came to ~200GB a month. Skip the smudge here and restore the
-    # objects from the cache below, keyed on the two gitlinks, so the server is
-    # only hit when one of those submodules actually moves.
-    - name: Checkout submodules
-      env:
-        GIT_LFS_SKIP_SMUDGE: 1
-      run: git submodule update --init --recursive --depth 1 --jobs 8
-
-    - name: Identify LFS-backed submodule revisions
-      id: lfs
-      run: |
-        echo "icu=$(git rev-parse HEAD:src/external/icu)" >> "$GITHUB_OUTPUT"
-        echo "swift=$(git rev-parse HEAD:src/external/swift)" >> "$GITHUB_OUTPUT"
-
-    - name: Restore LFS objects
-      uses: actions/cache@v4
-      with:
-        path: |
-          .git/modules/src/external/icu/lfs
-          .git/modules/src/external/swift/lfs
-        key: lfs-${{ steps.lfs.outputs.icu }}-${{ steps.lfs.outputs.swift }}
-
-    - name: Materialise LFS files
-      run: |
-        git -C src/external/icu lfs pull
-        git -C src/external/swift lfs pull
-
-    - name: Install dependencies
-      run: |
-        sudo apt-get update && sudo apt-get install devscripts equivs debhelper
-
-    - name: Build DSCs
-      run: |
-        ./tools/debian/make-deb --dsc
-
-    - name: Move DSCs
-      run: |
-        mkdir source && mv ../*~$(lsb_release -cs)[-._]* source
-
-    - name: Upload artifacts
-      uses: actions/upload-artifact@v4.1.0
-      with:
-        name: 'deb-source'
-        path: source/
-
-  create-source-artifact:
-    runs-on: ubuntu-latest
-    steps:
-    - name: Checkout Darling
-      uses: actions/checkout@v4
-      with:
-        path: source/darling
-
-    # The only LFS-backed submodules are src/external/icu (an 8.4MB ICU data
-    # blob) and src/external/swift (35MB of prebuilt dylibs), both served from
-    # git-lfs.darlinghq.org, whose egress is metered. Smudging them on every job
-    # of every run came to ~200GB a month. Skip the smudge here and restore the
-    # objects from the cache below, keyed on the two gitlinks, so the server is
-    # only hit when one of those submodules actually moves.
-    - name: Checkout submodules
-      working-directory: source/darling
-      env:
-        GIT_LFS_SKIP_SMUDGE: 1
-      run: git submodule update --init --recursive --depth 1 --jobs 8
-
-    - name: Identify LFS-backed submodule revisions
-      id: lfs
-      working-directory: source/darling
-      run: |
-        echo "icu=$(git rev-parse HEAD:src/external/icu)" >> "$GITHUB_OUTPUT"
-        echo "swift=$(git rev-parse HEAD:src/external/swift)" >> "$GITHUB_OUTPUT"
-
-    - name: Restore LFS objects
-      uses: actions/cache@v4
-      with:
-        path: |
-          source/darling/.git/modules/src/external/icu/lfs
-          source/darling/.git/modules/src/external/swift/lfs
-        key: lfs-${{ steps.lfs.outputs.icu }}-${{ steps.lfs.outputs.swift }}
-
-    - name: Materialise LFS files
-      working-directory: source/darling
-      run: |
-        git -C src/external/icu lfs pull
-        git -C src/external/swift lfs pull
-
-    - name: Compress source
-      run: |
-        mkdir -v archive
-        tar --create --use-compress-program="xz -9e" --verbose \
-            --file archive/darling-source.tar.xz \
-            --exclude=.git --exclude=.gitmodules --exclude=.gitignore \
-            --directory=source \
-            darling
-
-    - name: Upload artifacts
-      uses: actions/upload-artifact@v4.1.0
-      with:
-        name: 'source'
-        path: archive/
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: darling-ppc-68k-ubuntu-latest
+          path: darling-install/
+          retention-days: 7
