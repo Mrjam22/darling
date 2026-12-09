@@ -55,13 +55,50 @@ jobs:
             echo "Successfully patched $FILE"
           fi
 
-      - name: Download PowerPC cross-toolchain
+      - name: Identify PowerPC toolchain inputs
+        id: tc
         run: |
-          mkdir -p /tmp/ppc-toolchain
-          TOOLCHAIN_URL=$(curl -s https://darlinghq.org | grep -oE 'https://[^"]+powerpc-apple-darwin8[^"]+\.tar\.[a-z0-9]+' | head -n 1)
-          echo "Downloading toolchain from: $TOOLCHAIN_URL"
-          curl -L "$TOOLCHAIN_URL" -o /tmp/ppc-toolchain.tar.xz
-          tar -xf /tmp/ppc-toolchain.tar.xz -C /tmp/ppc-toolchain --strip-components=1
+          sdk=Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include
+          hashes() {
+            (cd "$1" && find "$2" . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
+          }
+          hashes "$sdk" -L >"$RUNNER_TEMP/sdk.sha"
+          hashes cmake/ppc/include -H >"$RUNNER_TEMP/ppc-include.sha"
+          sha256sum cmake/ppc/darling-gcc-compat.h >"$RUNNER_TEMP/compat.sha"
+          [[ $(wc -l <"$RUNNER_TEMP/sdk.sha") -gt 1000 && $(wc -l <"$RUNNER_TEMP/ppc-include.sha") -gt 0 ]]
+          headers=$(cat "$RUNNER_TEMP"/sdk.sha "$RUNNER_TEMP"/ppc-include.sha "$RUNNER_TEMP"/compat.sha | sha256sum | cut -c1-16)
+          gcc_major=$(gcc -dumpversion | cut -d. -f1)
+          clang_major=$(clang --version | sed -n '1s/.*version \([0-9][0-9]*\).*/\1/p')
+          libs=$(cd /usr/lib/x86_64-linux-gnu && ls libgmp.so.* libmpfr.so.* libmpc.so.* | grep -E '\.so\.[0-9]+$' | sort)
+          [[ -n $gcc_major && -n $clang_major && $(wc -l <<<"$libs") -ge 3 ]]
+          host=$(printf '%s\n' "$ImageOS" "gcc $gcc_major" "clang $clang_major" "$libs" | sha256sum | cut -c1-12)
+          cctools=$(git rev-parse HEAD:src/external/cctools-port)
+          echo "inputs=$host-${cctools:0:12}-$headers" >> "$GITHUB_OUTPUT"
+
+      - name: Restore PowerPC toolchain cache
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ~/ppc-toolchain
+          key: ppc-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ steps.tc.outputs.inputs }}-${{ hashFiles('tools/ppc-toolchain/build.sh', 'tools/ppc-toolchain/versions.env') }}
+
+      - name: Build PowerPC toolchain
+        if: steps.cache.outputs.cache-hit != 'true'
+        timeout-minutes: 180
+        run: |
+          mkdir -p "$RUNNER_TEMP/logs"
+          tools/ppc-toolchain/build.sh fetch cctools sysroot gcc-final normalise 2>&1 | tee "$RUNNER_TEMP/logs/toolchain.log"
+
+      - name: Configure CMake (PPC + 68k Moira)
+        run: |
+          mkdir -p build && cd build
+          cmake .. -GNinja \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DSWIFT_TOOLCHAIN=OFF \
+            -DDARLING_PPC=ON \
+            -DDARLING_PPC_TOOLCHAIN="$HOME/ppc-toolchain" \
+            "-DDARLING_EMU_GUESTS=i386;ppc"
 
       - name: Configure CMake (PPC + 68k Moira)
         run: |
