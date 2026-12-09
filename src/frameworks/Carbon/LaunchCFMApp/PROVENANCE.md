@@ -15,6 +15,11 @@ No PEF binary and no Apple binary was read or disassembled. Choices the text lea
   CMake files (`darling_ppc_library`, `darling_ppc_framework`); the walk follows `dlsym(3)`. No binary was read.
 - `cfm_launch.c`: chapter 1, "Preparing a Closure" and "Main Symbol" (an application must define a main
   symbol); the 68K refusal follows from "no 68K emulator", not from a document.
+- `cfm_m68k.c` (task C2, the call of a CFM-68K routine on the 68k engine): chapter 5 "Calling conventions" (pp. 5-4 to
+  5-7: arguments right to left, the result pointer after the visible arguments, the callee pops) and chapter 2 (p. 2-13: A1
+  at the second word of the vector, the external entry loads A5), chapter 9 (pp. 9-7, 9-12: the 8-byte vector), chapter 3
+  (p. 3-10: a 68020 or later), as condensed in `src/libpef/CFM68K.md`; the engine's interface is `emu_m68k.h`. GUESS X1 to
+  X5. It needs the review of the owner of this directory (cl-pef) before it lands. No binary was read.
 - `cfm_run.c`: chapter 1, "Preparing a Closure" (steps 5 and 6), "Initialization and Termination Functions"
   and "Main Symbol"; chapter 4, the return value in GPR3 (p.4-17).
 - `cfm_stdclib.c` and `cfm_setjmp.s` (`__setjmp`, `longjmp`, `__C_phase`, `__target_for_exit`): I found no
@@ -54,6 +59,46 @@ No PEF binary and no Apple binary was read or disassembled. Choices the text lea
   to r10, 16-byte alignment) of Mac OS Runtime Architectures, and the frame of the Mac OS X ABI Function Call Guide, 32-bit PowerPC.
   Its words are checked against the toolchain's assembler by `tests/ppc-cfm/check_call.c`, which holds our own encodings. No binary was
   read or disassembled.
+- `cfm_native.c`, the Toolbox source (cfm_toolbox_source: the Carbon routines, the zone, CurApName, the scratch): the names are those that
+  `cfm_toolbox.c` asks for, each documented in the Carbon references cited for its routine below; the images they are found in are the
+  group of `cfm_libmap.c`, and the page layout is our own (GUESS N2, N3). The Zone record is Inside Macintosh: Memory, "Zone". The
+  `dlsym(3)` and `mmap(2)` manual pages. No binary was read.
+- `cfm_toolbox.c`, the Menu Manager calls (EnableItem, DisableItem, CheckItem, CountMItems): Inside Macintosh, "Macintosh
+  Toolbox Essentials", Menu Manager, and the Carbon Menu Manager reference for the routines that replaced them
+  (EnableMenuItem, DisableMenuItem, CheckMenuItem, CountMenuItems). Apple's public archive; no binary was read.
+- `cfm_toolbox.c`, InvalRect and ValidRect: Inside Macintosh, "Macintosh Toolbox Essentials", Window Manager (both act on the
+  update region of the window whose port is the current port), and the Carbon Window Manager reference for InvalWindowRect,
+  ValidWindowRect and GetWindowFromPort. Apple's public archive; no binary was read.
+- `cfm_toolbox.c`, the File, Desk and Standard File calls (GetVRefNum, OpenDeskAcc, StandardGetFile, StandardPutFile):
+  Inside Macintosh: Files (GetVRefNum and the PBGetFCBInfo that it points to for more than the volume; the Standard File
+  Package, its StandardFileReply record and "the other fields are valid only if sfGood is TRUE") and Inside Macintosh:
+  Devices (the Desk Manager's OpenDeskAcc). The parameter block of PBGetFCBInfo is read off Darling's own Files.h. Apple's
+  public archive; no binary was read.
+- `cfm_toolbox.c`, the menu color, memory, font and text calls (GetMCInfo, SetMCInfo, DisposeMCInfo, ApplicationZone,
+  LMGetApplLimit, LMGetCurApName, GetDefFontSize, MeasureText): Inside Macintosh, "Macintosh Toolbox Essentials" (the menu color
+  information table and the three calls that copy, set and dispose of it) with the Carbon Menu Manager reference (they no
+  longer have an effect), "Memory" (the Zone record, ApplicationZone, ApplLimit), "Files" (the low-memory global CurApName)
+  and "Text" (GetDefFontSize, MeasureText and its charLocs array). Apple's public archive; no binary was read.
+- `cfm_toolbox.c`, the Scrap Manager calls (GetScrap, PutScrap, ZeroScrap): Inside Macintosh: More Macintosh Toolbox, Scrap Manager
+  (the three calls, the length or negative result of GetScrap, noTypeErr), and the Carbon Scrap Manager reference for
+  GetCurrentScrap, ClearCurrentScrap, GetScrapFlavorSize, GetScrapFlavorData and PutScrapFlavor, read off Darling's own
+  Scrap.h and ScrapManager.c (including the new reference that a clear gives). Apple's public archive; no binary was read.
+- `cfm_toolbox.c`, the Desk Manager and Delay (SystemTask, SystemClick, SystemEdit, CloseDeskAcc, Delay): Inside Macintosh: Devices, Desk
+  Manager (the four routines act on desk accessories, which Darling does not have), and Operating System Utilities (Delay and
+  TickCount, a tick being 1/60 second). Apple's public archive; no binary was read.
+- `cfm_toolbox.c`, GetWTitle, UpdateDialog and SetControlFontStyle: Inside Macintosh: Macintosh Toolbox Essentials (the Window
+  Manager's GetWTitle, the Dialog Manager's UpdateDialog and DrawDialog) and More Macintosh Toolbox (the Appearance Manager's
+  SetControlFontStyle and the ControlFontStyleRec), with the Carbon references for CopyWindowTitleAsCFString and SetControlData.
+  Apple's public archive; no binary was read.
+- `cfm_toolbox.c`, the Desktop Manager calls (PBDTAddAPPLSync, PBDTAddIconSync, PBDTFlushSync, PBDTCloseDown): Inside Macintosh: Files,
+  Desktop Manager (the four calls on a desktop database that PBDTGetPath opens), with the answers of Darling's own CarbonCore for a
+  database that is not open (FileManagerHFS.cpp) and the 24-byte parameter block header of its Files.h. Apple's public archive; no
+  binary was read.
+- `cfm_toolbox.c`, the Open Transport Priv names (InitOpenTransportPriv, CloseOpenTransportPriv, OTOpenEndpointPriv, OTCloseProviderPriv,
+  OTAllocMemPriv, OTExitPatchPriv): Inside Macintosh: Networking With Open Transport (the public calls they stand behind) and
+  Darling's own OSServices (OpenTransport.h, OTEndpoint.c, OTUtils.c) for the Carbon forms with a client context. The Priv names are
+  not documented; they are read from the applications' import tables only (names, no code), and what they take is GUESS T22.
+  No binary was disassembled.
 - `cfm_codepool.c`: the pool of run-time code pages that `cfm_upp.c` had, moved out unchanged in behavior so that `cfm_gate.c` can
   share it. No binary was read.
 - `cfm_gate.c` (the entry and the thunks of the bridge routines): the Mac OS X ABI Function Call Guide, 32-bit PowerPC (the frame: LR
