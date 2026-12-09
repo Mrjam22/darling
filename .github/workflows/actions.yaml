@@ -15,20 +15,12 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h
 
-      - name: Install build dependencies (Ubuntu 26.04)
+      - name: Install dependencies via debian/control + PPC toolchain deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            cmake automake clang bison flex libfuse3-dev libudev-dev pkg-config \
-            libc6-dev-i386 gcc-multilib libcairo2-dev libgl1-mesa-dev curl \
-            libglu1-mesa-dev libtiff-dev libfreetype-dev git git-lfs libelf-dev \
-            libxml2-dev libegl1-mesa-dev libfontconfig-dev libbsd-dev \
-            libxrandr-dev libxcursor-dev libgif-dev libavutil-dev libpulse-dev \
-            libavformat-dev libavcodec-dev libswresample-dev libdbus-1-dev \
-            libxkbfile-dev libssl-dev libstdc++-14-dev libvulkan-dev llvm-dev \
-            ninja-build libgmp-dev libmpfr-dev libmpc-dev texinfo zlib1g-dev \
-            libfmt-dev
-
+          sudo apt-get install -y devscripts equivs debhelper ccache ninja-build \
+            libgmp-dev libmpfr-dev libmpc-dev texinfo zlib1g-dev libfmt-dev
+          sudo mk-build-deps -i -r -t "apt-get --no-install-recommends -y" debian/control
 
       - name: Checkout Darling repository
         env:
