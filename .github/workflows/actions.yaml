@@ -76,7 +76,7 @@ jobs:
       - name: Build Darling
         run: |
           cd build
-          ninja -j$(nproc)
+          ninja -j8
 
       - name: Stage installation artifact
         run: |
