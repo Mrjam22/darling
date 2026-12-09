@@ -92,7 +92,7 @@ jobs:
             -DSWIFT_TOOLCHAIN=OFF \
             -DDARLING_PPC=ON \
             -DDARLING_PPC_TOOLCHAIN="$HOME/ppc-toolchain" \
-            "-DDARLING_EMU_GUESTS=i386;ppc"
+            "-DDARLING_EMU_GUESTS=i386"
 
       - name: Build Darling
         run: |
